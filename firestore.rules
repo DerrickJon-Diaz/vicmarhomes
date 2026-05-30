@@ -1,0 +1,80 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && request.auth.token.email != null
+        && (
+          request.auth.token.email == "vicmar@homes.com"
+          || request.auth.token.email == "support@vicmar.com"
+        );
+    }
+
+    function isChatOwner() {
+      return isSignedIn()
+        && resource != null
+        && resource.data.visitorId == request.auth.uid;
+    }
+
+    function isCreatingOwnChat() {
+      return isSignedIn()
+        && request.resource != null
+        && request.resource.data.visitorId == request.auth.uid;
+    }
+
+    // Live-agent support chats
+    match /supportChats/{chatId} {
+      // admin or user can create chats (admin needs this for setDoc merge on missing docs)
+      allow create: if isAdmin() || isCreatingOwnChat();
+
+      // allow get for:
+      // 1) admin
+      // 2) owner
+      // 3) signed-in user requesting a doc that does not exist yet
+      //    (prevents 403 on transaction/get-before-create flow)
+      allow get: if isAdmin()
+        || isChatOwner()
+        || (isSignedIn()
+            && !exists(/databases/$(database)/documents/supportChats/$(chatId)));
+
+      // only admin can list all chats
+      allow list: if isAdmin();
+
+      // owner can update but cannot change visitorId ownership
+      allow update: if isAdmin() || (
+        isChatOwner()
+        && request.resource.data.visitorId == resource.data.visitorId
+      );
+
+      allow delete: if isAdmin() || isChatOwner();
+    }
+
+    // Chatbot / assistant configuration
+    match /supportChatConfig/{docId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Property price overrides
+    match /propertyPrices/{propertyId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Slot status map data
+    match /slotStatuses/{slotId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
